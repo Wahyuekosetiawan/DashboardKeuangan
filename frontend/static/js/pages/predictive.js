@@ -1,4 +1,9 @@
 // ===== PREDICTIVE ANALYTICS PAGE =====
+// File lengkap predictive.js — sudah berisi semua perubahan perbandingan metode.
+// Cara pakai: timpa file lama di frontend/static/js/pages/predictive.js dengan file ini.
+// Yang berubah dari versi lama: _load (baru), _render (baru: badge terbaik +
+// blok perbandingan + pemanggilan fungsi gambar), _renderCompareChart +
+// _renderErrorTable (fungsi baru). Fungsi lain tidak diubah.
 
 const PredictivePage = {
   horizon: 3,
@@ -43,9 +48,11 @@ const PredictivePage = {
     const el = document.getElementById('predictiveContent');
     el.innerHTML = `<div class="loading-wrap" style="padding:80px"><div class="spinner"></div><span>Running predictions...</span></div>`;
     try {
-      const [forecast, goals] = await Promise.allSettled([
+      const [forecast, goals, cmpInc, cmpExp] = await Promise.allSettled([
         API.getForecast({ horizon: this.horizon }),
-        API.getSavingGoals()
+        API.getSavingGoals(),
+        API.getCompare('income', { horizon: this.horizon }),
+        API.getCompare('expense', { horizon: this.horizon })
       ]);
 
       const data = forecast.status === 'fulfilled' ? forecast.value : {};
@@ -57,13 +64,18 @@ const PredictivePage = {
         try { goalForecast = await API.getSavingForecast(activeGoal.id); } catch (e) {}
       }
 
-      this._render(data, goalForecast);
+      // Perbandingan metode: kalau /compare gagal, nilainya null dan
+      // _render menampilkan tampilan lama (fallback).
+      const cmpIncData = (cmpInc.status === 'fulfilled' && cmpInc.value && cmpInc.value.status === 'ok') ? cmpInc.value : null;
+      const cmpExpData = (cmpExp.status === 'fulfilled' && cmpExp.value && cmpExp.value.status === 'ok') ? cmpExp.value : null;
+
+      this._render(data, goalForecast, cmpIncData, cmpExpData);
     } catch (e) {
       el.innerHTML = `<div class="empty-state"><p style="color:var(--rose)">Error: ${e.message}</p></div>`;
     }
   },
 
-  _render(data, goalForecast) {
+  _render(data, goalForecast, cmpInc, cmpExp) {
     const inc = data.income || {};
     const exp = data.expense || {};
     const bal = data.balance || {};
@@ -77,6 +89,7 @@ const PredictivePage = {
             <div class="chart-subtitle" id="incMethodDesc"></div>
           </div>
           ${inc.method ? `<span class="method-badge">${Utils.svgIcon('zap',12)} ${this._methodName(inc.method)}</span>` : ''}
+          ${cmpInc && cmpInc.best_method ? `<span class="method-badge">Terbaik: ${this._methodName(cmpInc.best_method)}</span>` : ''}
         </div>
         ${this._statusBanner(inc)}
         <div class="chart-container" style="height:260px"><canvas id="incForecastChart"></canvas></div>
@@ -91,6 +104,7 @@ const PredictivePage = {
             <div class="chart-subtitle"></div>
           </div>
           ${exp.method ? `<span class="method-badge">${Utils.svgIcon('zap',12)} ${this._methodName(exp.method)}</span>` : ''}
+          ${cmpExp && cmpExp.best_method ? `<span class="method-badge">Terbaik: ${this._methodName(cmpExp.best_method)}</span>` : ''}
         </div>
         ${this._statusBanner(exp)}
         <div class="chart-container" style="height:260px"><canvas id="expForecastChart"></canvas></div>
@@ -104,6 +118,25 @@ const PredictivePage = {
         ${this._statusBanner(bal)}
         <div class="chart-container" style="height:260px"><canvas id="balForecastChart"></canvas></div>
       </div>
+
+      ${cmpInc || cmpExp ? `
+      <!-- Method Comparison -->
+      <div class="chart-wrap mb-4">
+        <div class="chart-header"><div class="chart-title">Perbandingan Metode Prediksi</div></div>
+        <div style="font-size:12px;color:var(--text-muted);padding:0 16px 12px">Satu garis data aktual + tiga garis putus-putus (satu per metode). Metode terbaik dipilih dari MAPE backtest terkecil.</div>
+        ${cmpInc ? `
+        <div style="padding:0 16px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">Income${cmpInc.best_method ? ` — Metode Terbaik: ${this._methodName(cmpInc.best_method)}` : ''}</div>
+          <div class="chart-container" style="height:260px"><canvas id="cmpIncChart"></canvas></div>
+          <div class="table-wrap" id="cmpIncTable" style="margin-top:12px"></div>
+        </div>` : ''}
+        ${cmpExp ? `
+        <div style="padding:0 16px;margin-top:16px">
+          <div style="font-size:13px;font-weight:700;margin-bottom:8px">Expense${cmpExp.best_method ? ` — Metode Terbaik: ${this._methodName(cmpExp.best_method)}` : ''}</div>
+          <div class="chart-container" style="height:260px"><canvas id="cmpExpChart"></canvas></div>
+          <div class="table-wrap" id="cmpExpTable" style="margin-top:12px"></div>
+        </div>` : ''}
+      </div>` : ''}
 
       <!-- Forecast Table -->
       <div class="chart-wrap mb-4">
@@ -132,6 +165,8 @@ const PredictivePage = {
     if (exp.status === 'ok') this._renderForecastChart('expForecastChart', exp, '#f43f5e', 'Expense');
     if (bal.status === 'ok') this._renderBalanceChart('balForecastChart', bal);
     if (inc.status === 'ok' && exp.status === 'ok') this._renderForecastTable(inc, exp);
+    if (cmpInc) { this._renderCompareChart('cmpIncChart', cmpInc, '#10b981'); this._renderErrorTable('cmpIncTable', cmpInc); }
+    if (cmpExp) { this._renderCompareChart('cmpExpChart', cmpExp, '#f43f5e'); this._renderErrorTable('cmpExpTable', cmpExp); }
     if (goalForecast && goalForecast.status === 'ok') this._renderSavingChart(goalForecast);
   },
 
@@ -237,6 +272,54 @@ const PredictivePage = {
       { ...Charts.makeLineDataset('Projected Savings', amounts, '#10b981', true), fill: true, backgroundColor: 'rgba(16,185,129,0.12)' },
       Charts.makeLineDataset('Target', target, '#f43f5e'),
     ], { plugins: { tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${Utils.formatCurrencyFull(ctx.parsed.y)}` } } } });
+  },
+
+  _renderCompareChart(canvasId, cmp, color) {
+    const histLabels = cmp.history?.map(h => h.label) || [];
+    const histValues = cmp.history?.map(h => h.value) || [];
+    const methods = cmp.methods || {};
+    const order = ['moving_average', 'exponential_smoothing', 'linear_regression'];
+    const colors = { moving_average: '#10b981', exponential_smoothing: '#8b5cf6', linear_regression: '#3b82f6' };
+
+    // Label bulan forecast diambil dari metode pertama yang tersedia.
+    const first = order.find(m => methods[m]?.forecast);
+    const fLabels = first ? methods[first].forecast.map(f => f.label) : [];
+    const allLabels = [...histLabels, ...fLabels];
+    const pad = new Array(histLabels.length).fill(null);
+
+    const datasets = [
+      { ...Charts.makeLineDataset('Aktual', [...histValues, ...new Array(fLabels.length).fill(null)], color), tension: 0.4 },
+      ...order.filter(m => methods[m]).map(m => ({
+        ...Charts.makeLineDataset(this._methodName(m), [...pad, ...methods[m].forecast.map(f => f.value)], colors[m]),
+        borderDash: [6, 3], pointStyle: 'triangle'
+      }))
+    ];
+
+    Charts.lineChart(canvasId, allLabels, datasets, {
+      plugins: { tooltip: { callbacks: { label: ctx => ` ${ctx.dataset.label}: ${Utils.formatCurrencyFull(ctx.parsed.y)}` } } }
+    });
+  },
+
+  _renderErrorTable(elId, cmp) {
+    const el = document.getElementById(elId);
+    if (!el) return;
+    const order = ['moving_average', 'exponential_smoothing', 'linear_regression'];
+    const rows = order.filter(m => cmp.methods?.[m]).map(m => {
+      const err = cmp.methods[m].error;
+      const isBest = cmp.best_method === m;
+      return `<tr${isBest ? ' style="background:rgba(16,185,129,0.08)"' : ''}>
+        <td style="font-weight:600;color:var(--text-primary)">${this._methodName(m)}${isBest ? ' <span style="color:var(--emerald);font-size:11px">Terbaik</span>' : ''}</td>
+        <td>${err ? Utils.formatCurrencyFull(err.mae) : '—'}</td>
+        <td>${err ? Utils.formatCurrencyFull(err.rmse) : '—'}</td>
+        <td>${err ? err.mape.toFixed(2) + '%' : '—'}</td>
+      </tr>`;
+    }).join('');
+    el.innerHTML = `
+      <table class="fs-table">
+        <thead><tr><th>Metode</th><th>MAE</th><th>RMSE</th><th>MAPE</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      ${!cmp.best_method ? `<div style="font-size:11px;color:var(--text-muted);padding:8px 4px">Error belum bisa dihitung: backtest butuh minimal 3 bulan data (saat ini ${cmp.data_points} bulan).</div>` : ''}`;
   },
 
   _methodName(m) {

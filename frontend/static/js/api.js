@@ -72,6 +72,7 @@ const API = {
 
   // Predictive
   getForecast: (params) => API.get('/predictive/forecast', params),
+  getCompare: (tipe, params) => API.get(`/predictive/compare/${tipe}`, params),
   getSavingForecast: (goalId) => API.get(`/predictive/saving-goal/${goalId}`),
 
   // Optimization
