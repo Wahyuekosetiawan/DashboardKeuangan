@@ -1,12 +1,16 @@
 // ===== PREDICTIVE ANALYTICS PAGE =====
-// File lengkap predictive.js — sudah berisi semua perubahan perbandingan metode.
+// File lengkap predictive.js v2 — pilih metode prediksi di grafik.
 // Cara pakai: timpa file lama di frontend/static/js/pages/predictive.js dengan file ini.
-// Yang berubah dari versi lama: _load (baru), _render (baru: badge terbaik +
-// blok perbandingan + pemanggilan fungsi gambar), _renderCompareChart +
-// _renderErrorTable (fungsi baru). Fungsi lain tidak diubah.
+// Yang baru di v2: selector "Metode prediksi" (Otomatis / Moving Average /
+// Exp. Smoothing / Linear Regression) di atas grafik. Pilih salah satu, grafik
+// Income, Expense, Balance + tabel langsung ikut metode itu (datanya dari
+// /compare, tanpa ubah backend). Default: Otomatis (metode pilihan sistem).
+// v1 (blok perbandingan + tabel error) tetap ada di bawah.
 
 const PredictivePage = {
   horizon: 3,
+  selectedMethod: 'auto', // 'auto' | 'moving_average' | 'exponential_smoothing' | 'linear_regression'
+  _lastData: null,
 
   async render() {
     document.getElementById('contentArea').innerHTML = `
@@ -80,7 +84,26 @@ const PredictivePage = {
     const exp = data.expense || {};
     const bal = data.balance || {};
 
+    // Simpan data terakhir supaya ganti metode tidak perlu fetch ulang.
+    this._lastData = { inc, exp, bal, cmpInc, cmpExp };
+
     document.getElementById('predictiveContent').innerHTML = `
+      ${(cmpInc || cmpExp) ? `
+      <!-- Method Selector -->
+      <div class="chart-wrap mb-4" style="padding:14px 16px">
+        <div class="d-flex align-items-center gap-2 flex-wrap">
+          <span style="font-size:12px;font-weight:700;color:var(--text-primary)">Metode prediksi:</span>
+          <div class="period-filter" id="methodSelector">
+            <button class="period-btn" data-method="auto">Otomatis</button>
+            <button class="period-btn" data-method="moving_average">Moving Average</button>
+            <button class="period-btn" data-method="exponential_smoothing">Exp. Smoothing</button>
+            <button class="period-btn" data-method="linear_regression">Linear Regression</button>
+          </div>
+          <span style="font-size:11px;color:var(--text-muted)">Grafik Income, Expense, Balance & tabel ikut metode yang dipilih.</span>
+        </div>
+      </div>` : `
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:16px">Pemilihan metode belum tersedia: data perbandingan belum bisa dihitung (tambah histori transaksi dulu).</div>`}
+
       <!-- Income Forecast -->
       <div class="chart-wrap mb-4">
         <div class="chart-header">
@@ -88,12 +111,12 @@ const PredictivePage = {
             <div class="chart-title">Income Forecast</div>
             <div class="chart-subtitle" id="incMethodDesc"></div>
           </div>
-          ${inc.method ? `<span class="method-badge">${Utils.svgIcon('zap',12)} ${this._methodName(inc.method)}</span>` : ''}
+          <span class="method-badge" id="incMethodBadge" style="display:none"></span>
           ${cmpInc && cmpInc.best_method ? `<span class="method-badge">Terbaik: ${this._methodName(cmpInc.best_method)}</span>` : ''}
         </div>
         ${this._statusBanner(inc)}
         <div class="chart-container" style="height:260px"><canvas id="incForecastChart"></canvas></div>
-        ${inc.r2_score !== undefined && inc.r2_score !== null ? `<div style="font-size:11px;color:var(--text-muted);margin-top:8px;text-align:right">R² accuracy score: <span style="color:var(--emerald)">${(inc.r2_score*100).toFixed(1)}%</span></div>` : ''}
+        <div id="incR2Line" style="font-size:11px;color:var(--text-muted);margin-top:8px;text-align:right;display:none"></div>
       </div>
 
       <!-- Expense Forecast -->
@@ -103,7 +126,7 @@ const PredictivePage = {
             <div class="chart-title">Expense Forecast</div>
             <div class="chart-subtitle"></div>
           </div>
-          ${exp.method ? `<span class="method-badge">${Utils.svgIcon('zap',12)} ${this._methodName(exp.method)}</span>` : ''}
+          <span class="method-badge" id="expMethodBadge" style="display:none"></span>
           ${cmpExp && cmpExp.best_method ? `<span class="method-badge">Terbaik: ${this._methodName(cmpExp.best_method)}</span>` : ''}
         </div>
         ${this._statusBanner(exp)}
@@ -161,13 +184,81 @@ const PredictivePage = {
       document.querySelectorAll('.chart-subtitle')[0]?.textContent && '';
     }
 
-    if (inc.status === 'ok') this._renderForecastChart('incForecastChart', inc, '#10b981', 'Income');
-    if (exp.status === 'ok') this._renderForecastChart('expForecastChart', exp, '#f43f5e', 'Expense');
-    if (bal.status === 'ok') this._renderBalanceChart('balForecastChart', bal);
-    if (inc.status === 'ok' && exp.status === 'ok') this._renderForecastTable(inc, exp);
+    // Klik tombol metode: ganti pilihan, gambar ulang grafik + tabel (tanpa fetch ulang).
+    document.querySelectorAll('#methodSelector [data-method]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.selectedMethod = btn.dataset.method;
+        this._applyMethod();
+      });
+    });
+
     if (cmpInc) { this._renderCompareChart('cmpIncChart', cmpInc, '#10b981'); this._renderErrorTable('cmpIncTable', cmpInc); }
     if (cmpExp) { this._renderCompareChart('cmpExpChart', cmpExp, '#f43f5e'); this._renderErrorTable('cmpExpTable', cmpExp); }
     if (goalForecast && goalForecast.status === 'ok') this._renderSavingChart(goalForecast);
+    this._applyMethod();
+  },
+
+  // Ambil data tampilan untuk satu sisi (income/expense) sesuai metode terpilih.
+  // 'auto' atau kalau data /compare tidak ada -> pakai hasil /forecast apa adanya.
+  _viewData(autoObj, cmp, method) {
+    if (!method || method === 'auto' || !cmp || !cmp.methods || !cmp.methods[method] || !cmp.methods[method].forecast) return autoObj || {};
+    return { status: 'ok', method, history: cmp.history || [], forecast: cmp.methods[method].forecast };
+  },
+
+  // Saldo = income - expense per bulan, dihitung dari forecast metode terpilih.
+  // Histori saldo tetap dari /forecast (data aktual, tidak berubah).
+  _balanceView(balAuto, incView, expView, method) {
+    if (!method || method === 'auto' || !incView.forecast || !expView.forecast) return balAuto || {};
+    const forecast = incView.forecast.map((f, i) => ({
+      label: f.label,
+      balance: (f.value || 0) - ((expView.forecast[i] && expView.forecast[i].value) || 0)
+    }));
+    return { status: 'ok', history: (balAuto && balAuto.history) || [], forecast };
+  },
+
+  // Gambar ulang grafik Income/Expense/Balance + tabel + badge sesuai metode terpilih.
+  _applyMethod() {
+    const d = this._lastData;
+    if (!d) return;
+    const method = this.selectedMethod || 'auto';
+    const incView = this._viewData(d.inc, d.cmpInc, method);
+    const expView = this._viewData(d.exp, d.cmpExp, method);
+    const balView = this._balanceView(d.bal, incView, expView, method);
+
+    // Status aktif tombol selector
+    document.querySelectorAll('#methodSelector [data-method]').forEach(b => {
+      b.classList.toggle('active', b.dataset.method === method);
+    });
+
+    // Badge metode di kartu Income / Expense
+    const incBadge = document.getElementById('incMethodBadge');
+    if (incBadge) {
+      if (incView.method) {
+        incBadge.style.display = '';
+        incBadge.innerHTML = `${Utils.svgIcon('zap',12)} ${this._methodName(incView.method)}`;
+      } else incBadge.style.display = 'none';
+    }
+    const expBadge = document.getElementById('expMethodBadge');
+    if (expBadge) {
+      if (expView.method) {
+        expBadge.style.display = '';
+        expBadge.innerHTML = `${Utils.svgIcon('zap',12)} ${this._methodName(expView.method)}`;
+      } else expBadge.style.display = 'none';
+    }
+
+    // Skor R² hanya ada di hasil /forecast (Linear Regression); sembunyikan kalau tidak ada.
+    const r2 = document.getElementById('incR2Line');
+    if (r2) {
+      if (incView.r2_score !== undefined && incView.r2_score !== null) {
+        r2.style.display = '';
+        r2.innerHTML = `R² accuracy score: <span style="color:var(--emerald)">${(incView.r2_score*100).toFixed(1)}%</span>`;
+      } else { r2.style.display = 'none'; r2.innerHTML = ''; }
+    }
+
+    if (incView.status === 'ok') this._renderForecastChart('incForecastChart', incView, '#10b981', 'Income');
+    if (expView.status === 'ok') this._renderForecastChart('expForecastChart', expView, '#f43f5e', 'Expense');
+    if (balView.status === 'ok') this._renderBalanceChart('balForecastChart', balView);
+    if (incView.status === 'ok' && expView.status === 'ok') this._renderForecastTable(incView, expView);
   },
 
   _statusBanner(data) {
