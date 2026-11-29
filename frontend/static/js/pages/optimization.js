@@ -1,4 +1,10 @@
 // ===== FINANCIAL OPTIMIZATION PAGE =====
+// File lengkap optimization.js — perbaikan warna Top Expense Categories.
+// Cara pakai: timpa file lama di frontend/static/js/pages/optimization.js dengan file ini.
+// Yang berubah: grafik donut "Top Expense Categories" sekarang pakai palet tetap
+// per urutan (TOP_CAT_COLORS), bukan c.color dari database — karena semua kategori
+// hasil import CSV warnanya sama (#6366f1), jadi semua segmen donut tadinya
+// satu warna. Fungsi lain tidak diubah.
 
 const OptimizationPage = {
   async render() {
@@ -107,11 +113,15 @@ const OptimizationPage = {
     `;
 
     // Top categories chart
+    // JANGAN pakai c.color: semua kategori hasil import CSV warnanya sama
+    // (#6366f1, lihat routes/data_management.py), jadi donut tadinya satu warna.
+    // Pakai palet tetap per urutan — top_categories maksimal 8, palet ada 8 warna.
+    const TOP_CAT_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#f43f5e', '#06b6d4', '#ec4899', '#f97316'];
     const cats = analysis.top_categories || [];
     Charts.doughnutChart('topCatChart',
       cats.map(c => c.name),
       cats.map(c => c.monthly_avg),
-      cats.map(c => c.color)
+      cats.map((c, i) => TOP_CAT_COLORS[i % TOP_CAT_COLORS.length])
     );
 
     // Opportunities

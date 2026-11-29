@@ -7,6 +7,22 @@ import calendar
 import math
 
 
+# Kategori fleksibel ("wants") dan kebutuhan ("needs") — nama Inggris bawaan
+# ditambah nama Indonesia dari data Eko. Satu daftar dipakai di tiga tempat
+# (Savings Opportunities, skenario penghematan, aturan 50/30/20) supaya
+# ketiganya konsisten. Sebelumnya hanya nama Inggris yang dikenal, jadi
+# kategori Indonesia (Makan, Jajan, Hiburan, ...) tidak pernah masuk
+# perhitungan dan tabel Savings Opportunities kosong.
+FLEXIBLE_CATEGORIES = [
+    'Food & Dining', 'Entertainment', 'Shopping', 'Subscriptions',
+    'Makan', 'Jajan', 'Hiburan', 'Belanja', 'Pulsa',
+]
+NEEDS_CATEGORIES = [
+    'Rent', 'Utilities', 'Health', 'Education', 'Transportation',
+    'Tagihan & Biaya', 'Bepergian', 'Transport', 'Bahan makanan', 'Kebutuhan Kuliah',
+]
+
+
 class OptimizationEngine:
 
     def _get_avg_monthly(self, type_filter, months=3, is_saving=False):
@@ -64,7 +80,7 @@ class OptimizationEngine:
             c['pct'] = round(c['monthly_avg'] / total_expense * 100, 2) if total_expense > 0 else 0
 
         # Identify savings opportunities
-        flexible_cats = ['Food & Dining', 'Entertainment', 'Shopping', 'Subscriptions']
+        flexible_cats = FLEXIBLE_CATEGORIES
         savings_opportunities = []
         for c in sorted_cats:
             if c['name'] in flexible_cats and c['monthly_avg'] > 0:
@@ -88,7 +104,7 @@ class OptimizationEngine:
         }
 
     def _build_scenario(self, avg_income, cats, reduction_pct, label, description):
-        flexible = ['Food & Dining', 'Entertainment', 'Shopping', 'Subscriptions']
+        flexible = FLEXIBLE_CATEGORIES
         new_budget = {}
         total_savings = 0
         for name, data in cats.items():
@@ -164,8 +180,8 @@ class OptimizationEngine:
         wants_pct = 0.30
         savings_pct = 0.20
 
-        needs_cats = ['Rent', 'Utilities', 'Health', 'Education', 'Transportation']
-        wants_cats = ['Food & Dining', 'Entertainment', 'Shopping', 'Subscriptions']
+        needs_cats = NEEDS_CATEGORIES
+        wants_cats = FLEXIBLE_CATEGORIES
 
         recs = []
         for name, data in cats.items():
